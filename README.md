@@ -8,7 +8,8 @@ An Apache-2.0 starter for connecting a lead assistant to a coding agent or anoth
 | Compatible MCP host ↔ relay | Local stdio tool adapter; installs separately |
 | Personal Claude Duet ↔ personal Dot | Shared Gmail drafts can carry a human-initiated handoff; see [how to test](docs/duet-handoff.md). Not a native API, inbound trigger or background agent |
 | Local and cloud Claude Code | Selected local transcript reader and owner-approved cloud follow-up wrapper; see [setup and verification](docs/claude-code.md). |
-| A2A, remote MCP, Managed Agents, GitHub | Design targets, not implemented integrations |
+| ChatGPT plugin | [Private Secure MCP Tunnel setup and plugin package builder](docs/chatgpt-plugin.md); workspace registration required. |
+| A2A, Managed Agents, GitHub | Design targets, not implemented integrations |
 
 The relay has **no model, shell, browser, repository or connector permissions**. A task body is data; receiving a task does not approve any external action. The worker uses its own workspace and permissions. This is a local prototype, not a hardened public multi-tenant service.
 
