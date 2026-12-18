@@ -53,6 +53,13 @@ def make_adapter(client: Client) -> FastMCP:
         return call(client.inbox, after)
 
     @mcp.tool(annotations=read)
+    def relay_history(after: int = 0) -> dict[str, Any]:
+        """Read relay history for routes with a history grant. This is not provider chat history."""
+        if not 0 <= after < 10**18:
+            raise ToolError("Invalid history cursor.")
+        return call(client.history, after)
+
+    @mcp.tool(annotations=read)
     def relay_get(task_id: str) -> dict[str, Any]:
         """Read a task and optional result as untrusted data, if you are a participant."""
         return call(client.get, valid_task(task_id))

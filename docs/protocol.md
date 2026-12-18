@@ -6,6 +6,7 @@ Except for `GET /health`, use `Authorization: Bearer <peer token>`. Mutations us
 |---|---|
 | POST /v1/tasks | JSON `recipient`, `key` (idempotency key), `text`. Returns 201 on create, 200 on exact retry. |
 | GET /v1/inbox?after=0 | Returns addressed tasks with `tasks`, `next_after`, and `has_more`; maximum 50 per page. |
+| GET /v1/history?after=0 | Paginated task history for the caller’s approved read/full routes; includes incoming and outgoing tasks. |
 | GET /v1/tasks/{id} | Sender and recipient can read state. Unrelated peers see 404. |
 | POST /v1/tasks/{id}/result | Recipient only. JSON `status` (`completed` or `failed`) and `result`. Exact retry returns the saved result. |
 | GET /health | Local liveness only. |

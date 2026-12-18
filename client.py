@@ -38,6 +38,9 @@ class Client:
     def inbox(self, after=0):
         return self.call("GET", f"/v1/inbox?after={int(after)}")
 
+    def history(self, after=0):
+        return self.call("GET", f"/v1/history?after={int(after)}")
+
     def get(self, task):
         return self.call("GET", f"/v1/tasks/{task}")
 
@@ -54,6 +57,8 @@ def main():
     send.add_argument("text")
     inbox = sub.add_parser("inbox")
     inbox.add_argument("--after", type=int, default=0)
+    history = sub.add_parser("history")
+    history.add_argument("--after", type=int, default=0)
     get = sub.add_parser("get")
     get.add_argument("task")
     result = sub.add_parser("result")
@@ -67,6 +72,8 @@ def main():
             data = client.send(args.recipient, args.text, args.key)
         elif args.command == "inbox":
             data = client.inbox(args.after)
+        elif args.command == "history":
+            data = client.history(args.after)
         elif args.command == "get":
             data = client.get(args.task)
         else:

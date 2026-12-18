@@ -14,6 +14,12 @@ from urllib.parse import parse_qs, urlsplit
 MAX_BODY = 32768
 NAME = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 KEY = re.compile(r"[A-Za-z0-9_.:-]{1,96}\Z")
+TIERS = {
+    "off": frozenset(),
+    "read": frozenset({"task_view", "history"}),
+    "tasks": frozenset({"task_view", "task_write"}),
+    "full": frozenset({"task_view", "task_write", "history"}),
+}
 ID = re.compile(r"/v1/tasks/([0-9a-f]{32})(/result)?\Z")
 
 
@@ -38,7 +44,7 @@ def checked_text(value, limit=8192):
 
 
 class Relay:
-    def __init__(self, path, peers, routes):
+    def __init__(self, path, peers, routes, grants=None):
         if (not isinstance(peers, dict) or len(peers) < 2
                 or any(not NAME.fullmatch(n) or not isinstance(k, str)
                        or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", k)
@@ -51,6 +57,13 @@ class Relay:
                        or pair[0] == pair[1] for pair in routes)):
             raise ValueError("routes must name distinct configured peers")
         self.path, self.peers, self.routes = path, dict(peers), set(map(tuple, routes))
+        grants = {} if grants is None else grants
+        if (not isinstance(grants, dict)
+                or any(not isinstance(key, str) or tuple(key.split(":")) not in self.routes
+                       or not isinstance(tier, str) or tier not in TIERS
+                       for key, tier in grants.items())):
+            raise ValueError("grants must select a valid tier for an explicitly approved route")
+        self.grants = {pair: TIERS[grants.get(":".join(pair), "full")] for pair in self.routes}
         with closing(self.connect()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -80,11 +93,13 @@ class Relay:
                     return who
         raise ApiError(401, "authentication required")
 
-    @staticmethod
-    def one(db, task, who):
+    def allowed(self, sender, recipient, capability):
+        return capability in self.grants.get((sender, recipient), ())
+
+    def one(self, db, task, who):
         row = db.execute("SELECT * FROM tasks WHERE id=? AND (sender=? OR recipient=?)",
                          (task, who, who)).fetchone()
-        if row is None:
+        if row is None or not self.allowed(row["sender"], row["recipient"], "task_view"):
             raise ApiError(404, "task not found")
         return row
 
@@ -100,7 +115,7 @@ class Relay:
                 if set(body) != {"recipient", "text", "key"}:
                     raise ApiError(400, "expected recipient, text, and key")
                 dest, key = body["recipient"], body["key"]
-                if not isinstance(dest, str) or (who, dest) not in self.routes:
+                if not isinstance(dest, str) or not self.allowed(who, dest, "task_write"):
                     raise ApiError(403, "route is not allowed")
                 if not isinstance(key, str) or not KEY.fullmatch(key):
                     raise ApiError(400, "invalid idempotency key")
@@ -117,14 +132,27 @@ class Relay:
                            " VALUES (?,?,?,?,?,?)", (task, who, dest, key, msg, now()))
                 return 201, self.public(self.one(db, task, who))
 
-            if method == "GET" and route == "/v1/inbox":
+            if method == "GET" and route in ("/v1/inbox", "/v1/history"):
+                history = route == "/v1/history"
+                capability = "history" if history else "task_view"
+                pairs = [(src, dst) for src, dst in self.grants
+                         if (who == dst or (history and who == src))
+                         and self.allowed(src, dst, capability)]
+                if history and not pairs:
+                    raise ApiError(403, "history is not allowed")
                 query = parse_qs(uri.query, keep_blank_values=True, max_num_fields=4)
                 val = query.get("after", ["0"])
                 if set(query) - {"after"} or len(val) != 1 or not re.fullmatch(r"[0-9]{1,18}", val[0]):
                     raise ApiError(400, "invalid inbox cursor")
                 after = int(val[0])
-                rows = db.execute("SELECT * FROM tasks WHERE recipient=? AND seq>? ORDER BY seq LIMIT 51",
-                                  (who, after)).fetchall()
+                if not pairs:
+                    return 200, {"tasks": [], "next_after": after, "has_more": False}
+                # Pass pairs as a bound JSON value; no access filtering after pagination.
+                rows = db.execute(
+                    "SELECT * FROM tasks WHERE seq>? AND EXISTS ("
+                    "SELECT 1 FROM json_each(?) AS p "
+                    "WHERE sender=json_extract(p.value, '$[0]') AND recipient=json_extract(p.value, '$[1]')"
+                    ") ORDER BY seq LIMIT 51", (after, json.dumps(pairs))).fetchall()
                 page = rows[:50]
                 return 200, {"tasks": [self.public(r) for r in page],
                              "next_after": page[-1]["seq"] if page else after,
@@ -139,8 +167,8 @@ class Relay:
                 result = checked_text(body["result"], 16384)
                 db.execute("BEGIN IMMEDIATE")
                 row = self.one(db, match[1], who)
-                if who != row["recipient"]:
-                    raise ApiError(403, "only the recipient may post a result")
+                if who != row["recipient"] or not self.allowed(row["sender"], who, "task_write"):
+                    raise ApiError(403, "recipient does not have result-write permission")
                 if row["status"] != "pending":
                     if row["status"] == body["status"] and row["result"] == result:
                         return 200, self.public(row)
@@ -219,7 +247,8 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     relay = Relay(args.db, json.loads(os.environ["RELAY_PEERS"]),
-                  json.loads(os.environ["RELAY_ROUTES"]))
+                  json.loads(os.environ["RELAY_ROUTES"]),
+                  json.loads(os.environ.get("RELAY_GRANTS", "{}")))
     with make_server(relay, args.port) as server:
         print(f"Relay listening on http://127.0.0.1:{server.server_port}", flush=True)
         try:
