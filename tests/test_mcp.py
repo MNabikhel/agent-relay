@@ -47,7 +47,7 @@ class TestMcp(unittest.IsolatedAsyncioTestCase):
                         tools = await lead.list_tools()
                         self.assertEqual(
                             {t.name for t in tools.tools},
-                            {"relay_get", "relay_inbox", "relay_send", "relay_result"},
+                            {"relay_get", "relay_inbox", "relay_send", "relay_result", "relay_history"},
                         )
                         payload = {"recipient": "worker", "key": "test-1", "text": "Synthetic request"}
                         submitted = await call(lead, "relay_send", payload)
@@ -55,6 +55,8 @@ class TestMcp(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await call(lead, "relay_send", payload))["id"], task_id)
                         self.assertEqual((await call(worker, "relay_inbox", {}))["tasks"][0]["id"], task_id)
                         self.assertEqual((await call(other, "relay_inbox", {}))["tasks"], [])
+                        history = await call(lead, "relay_history", {})
+                        self.assertEqual([x["id"] for x in history["tasks"]], [task_id])
                         unauthorized = await other.call_tool("relay_get", {"task_id": task_id})
                         self.assertTrue(unauthorized.isError)
                         self.assertIn("404", unauthorized.content[0].text)
